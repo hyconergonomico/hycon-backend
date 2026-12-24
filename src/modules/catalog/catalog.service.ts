@@ -226,6 +226,13 @@ export const dependenciasReales: DependenciasCatalogo = {
 
   async listarCursos({ saltar, tomar, ...filtros }) {
     const { where, orderBy } = consultaCursos(filtros);
+    if (filtros.partes !== undefined && filtros.partes > 0) {
+      const coincidencias = await prisma.lesson.groupBy({
+        by: ['courseId'],
+        having: { lessonId: { _count: { equals: filtros.partes } } },
+      });
+      where.courseId = { in: coincidencias.map(({ courseId }) => courseId) };
+    }
     const { filas, total } = await listarConTotal(
       () =>
         prisma.course.findMany({

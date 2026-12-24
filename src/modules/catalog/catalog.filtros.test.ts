@@ -2,13 +2,24 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { listadoQuerySchema } from './catalog.schema';
 import { consultaProductos, consultaCursos } from './catalog.filtros';
 vi.mock('../../core/database/prisma', () => ({ prisma: {
-  product: { findMany: vi.fn(), count: vi.fn() }, course: { findMany: vi.fn(), count: vi.fn() },
+  product: { findMany: vi.fn(), count: vi.fn(), fields: { price: 'precioProducto' } },
+  course: { findMany: vi.fn(), count: vi.fn(), fields: { price: 'precioCurso' } },
+  lesson: { groupBy: vi.fn() },
 } }));
 import { prisma } from '../../core/database/prisma';
 import { dependenciasReales } from './catalog.service';
 beforeEach(() => vi.clearAllMocks());
 
 describe('Filtros de productos', () => {
+  it('combina los atributos con ofertas reales', () => {
+    const filtros = listadoQuerySchema.parse({ marca: 'Hycon', modelo: 'C-50', color: 'Negro', oferta: 'si' });
+    expect(consultaProductos(filtros).where).toMatchObject({
+      brand: { equals: 'Hycon', mode: 'insensitive' },
+      model: { equals: 'C-50', mode: 'insensitive' },
+      color: { equals: 'Negro', mode: 'insensitive' },
+      discountPrice: { lt: 'precioProducto' },
+    });
+  });
   it('combina búsqueda sin distinguir mayúsculas, estado, precio y stock', () => {
     const f = listadoQuerySchema.parse({ estado: 'inactive', buscar: '  Caja  ', precioMin: '0', precioMax: '100', stock: 'agotado', orden: 'precio-asc' });
     const consulta = consultaProductos(f);
@@ -37,6 +48,32 @@ describe('Filtros de productos', () => {
   });
 });
 describe('Filtros de cursos', () => {
+  it('admite avances de curso o lecciones de muestra, sin confundirlos con la búsqueda', () => {
+    const consulta = consultaCursos(listadoQuerySchema.parse({ buscar: 'Curso', conAvance: 'si', partes: '0', oferta: 'si' }));
+    expect(consulta.where).toMatchObject({
+      OR: expect.arrayContaining([{ name: { contains: 'Curso', mode: 'insensitive' } }]),
+      AND: [{ OR: [
+        { videoUrl: { not: null } },
+        { lessons: { some: { isPreview: true, videoUrl: { not: null } } } },
+      ] }],
+      lessons: { none: {} },
+      discountPrice: { lt: 'precioCurso' },
+    });
+  });
+
+  it('usa el número exacto de partes para filtrar resultados y total antes de paginar', async () => {
+    vi.mocked(prisma.lesson.groupBy).mockImplementation(() => Promise.resolve([{ courseId: 7 }]) as ReturnType<typeof prisma.lesson.groupBy>);
+    vi.mocked(prisma.course.findMany).mockResolvedValue([]);
+    vi.mocked(prisma.course.count).mockResolvedValue(1);
+    await dependenciasReales.listarCursos({ estado: 'active', partes: 3, saltar: 0, tomar: 6 });
+    expect(prisma.lesson.groupBy).toHaveBeenCalledWith({
+      by: ['courseId'],
+      having: { lessonId: { _count: { equals: 3 } } },
+    });
+    const consulta = vi.mocked(prisma.course.findMany).mock.calls[0][0]!;
+    expect(consulta.where).toMatchObject({ courseId: { in: [7] } });
+    expect(prisma.course.count).toHaveBeenCalledWith({ where: consulta.where });
+  });
   it('combina precio y duración máxima en minutos', () => {
     const c = consultaCursos(listadoQuerySchema.parse({ buscar: 'logística', precioMax: 150, duracionMax: '90', orden: 'nombre' }));
     expect(c.where).toMatchObject({ status: 'active', price: { lte: 150 }, durationMinutes: { lte: 90 } });

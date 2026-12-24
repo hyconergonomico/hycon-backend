@@ -149,6 +149,12 @@ export const listadoQuerySchema = listadoBaseSchema.extend({
   precioMax: numeroFiltro(999999.99),
   stock: z.enum(['disponible', 'agotado']).optional(),
   duracionMax: numeroFiltro(100000, true),
+  marca: z.string().trim().min(1).max(100).optional(),
+  modelo: z.string().trim().min(1).max(100).optional(),
+  color: z.string().trim().min(1).max(50).optional(),
+  oferta: z.literal('si').optional(),
+  conAvance: z.literal('si').optional(),
+  partes: numeroFiltro(2147483647, true),
 }).refine((v) => v.precioMin === undefined || v.precioMax === undefined || v.precioMin <= v.precioMax,
   { message: 'El precio mínimo no puede superar el máximo', path: ['precioMax'] });
 
