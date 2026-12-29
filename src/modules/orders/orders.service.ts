@@ -1,10 +1,13 @@
+import { avisarFaltantes, descontarStock } from './orders.stock';
+import { aPedidoPublico, codigoDePedido, seleccionPedido } from './orders.mapper';
+import { ESTADO_INICIADO, filtroDeMisCompras } from './orders.filtro';
+import { TELEFONO_CONTACTO } from '../../core/config/empresa';
 import { prisma } from '../../core/database/prisma';
 import { env } from '../../core/config/env';
 import { correo } from '../../core/correo/correo.service';
 import { crearAvisoPedidos, type AvisoPedido } from './orders.correo';
 
 // El numero que se le da al cliente para coordinar; el mismo que sale en la web
-const TELEFONO_CONTACTO = '987 704 197';
 import { listarConTotal } from '../../core/database/consultas';
 import { estadoDeDevolucion, explicarDevolucion } from '../devoluciones/devoluciones.regla';
 import { AppError } from '../../core/errors/AppError';
@@ -54,34 +57,6 @@ const aNumero = (valor: { toString(): string }): number => Number(valor.toString
 // Dos decimales: sumar centimos en coma flotante arrastra errores (19.90 por 3)
 const redondear = (valor: number): number => Math.round(valor * 100) / 100;
 
-const seleccionPedido = {
-  uuid: true,
-  subtotal: true,
-  discount: true,
-  total: true,
-  paymentStatus: true,
-  receiptType: true,
-  taxId: true,
-  businessName: true,
-  createdAt: true,
-  items: {
-    select: {
-      itemType: true,
-      quantity: true,
-      price: true,
-      // Una miniatura por linea para el correo; la marcada manda, si no la primera
-      product: {
-        select: {
-          name: true,
-          images: { select: { imageUrl: true }, orderBy: { isThumbnail: 'desc' }, take: 1 },
-        },
-      },
-      course: { select: { courseId: true, name: true, thumbnailUrl: true } },
-    },
-  },
-  payments: { select: { provider: true }, take: 1 },
-} as const;
-
 const seleccionArticulo = {
   uuid: true,
   name: true,
@@ -124,21 +99,32 @@ export const dependenciasReales: DependenciasPedidos = {
   },
 
   async marcarCobro(uuid, { estado, anotacion }) {
-    const pedido = await prisma.order.findUnique({ where: { uuid }, select: { orderId: true } });
+    const pedido = await prisma.order.findUnique({
+      where: { uuid },
+      select: { orderId: true, paymentStatus: true },
+    });
     if (!pedido) return null;
 
-    // El pedido y su cobro cuentan lo mismo o no cuentan nada
-    const [actualizado] = await prisma.$transaction([
-      prisma.order.update({
+    // Solo al pasar a pagado se descuenta, y una sola vez: marcarlo dos veces
+    // no puede restar el inventario dos veces
+    const descontar = estado === 'pagado' && pedido.paymentStatus !== 'pagado';
+
+    // El pedido, su cobro y el inventario cuentan lo mismo o no cuentan nada
+    const actualizado = await prisma.$transaction(async (tx) => {
+      const orden = await tx.order.update({
         where: { orderId: pedido.orderId },
         data: { paymentStatus: estado },
         select: seleccionPedido,
-      }),
-      prisma.payment.updateMany({
+      });
+      await tx.payment.updateMany({
         where: { orderId: pedido.orderId },
         data: { status: estado, transactionId: anotacion },
-      }),
-    ]);
+      });
+      if (descontar) {
+        avisarFaltantes(uuid, await descontarStock(tx, pedido.orderId));
+      }
+      return orden;
+    });
 
     return actualizado as unknown as PedidoBase;
   },
@@ -214,32 +200,7 @@ export const dependenciasReales: DependenciasPedidos = {
   },
 
   listarDelUsuario: (userId, { saltar, tomar, buscar, estado, orden, desde, hasta }) => {
-    const where = {
-      userId,
-      ...(estado !== 'todos' ? { paymentStatus: estado } : {}),
-      ...(desde || hasta
-        ? {
-            createdAt: {
-              ...(desde ? { gte: new Date(`${desde}T00:00:00.000Z`) } : {}),
-              // El dia "hasta" entra entero
-              ...(hasta ? { lte: new Date(`${hasta}T23:59:59.999Z`) } : {}),
-            },
-          }
-        : {}),
-      // Se busca por lo que el cliente recuerda: el nombre del articulo
-      ...(buscar
-        ? {
-            items: {
-              some: {
-                OR: [
-                  { product: { name: { contains: buscar, mode: 'insensitive' as const } } },
-                  { course: { name: { contains: buscar, mode: 'insensitive' as const } } },
-                ],
-              },
-            },
-          }
-        : {}),
-    };
+    const where = filtroDeMisCompras(userId, { buscar, estado, desde, hasta });
 
     return listarConTotal(
       () =>
@@ -257,28 +218,8 @@ export const dependenciasReales: DependenciasPedidos = {
 
 // El codigo sale del final del uuid: su cabecera es la hora de creacion y dos
 // pedidos del mismo rato compartirian codigo
-export const codigoDePedido = (uuid: string): string => `PED-${uuid.slice(-6).toUpperCase()}`;
 
-export const aPedidoPublico = (pedido: PedidoBase): PedidoPublico => ({
-  uuid: pedido.uuid,
-  codigo: codigoDePedido(pedido.uuid),
-  estadoPago: pedido.paymentStatus,
-  metodoPago: pedido.payments[0]?.provider ?? 'desconocido',
-  subtotal: aNumero(pedido.subtotal),
-  descuento: aNumero(pedido.discount),
-  total: aNumero(pedido.total),
-  createdAt: pedido.createdAt.toISOString(),
-  comprobante: { tipo: pedido.receiptType, ruc: pedido.taxId, razonSocial: pedido.businessName },
-  items: pedido.items.map((linea) => ({
-    tipo: linea.itemType === 'product' ? 'producto' : 'curso',
-    nombre: linea.product?.name ?? linea.course?.name ?? 'Articulo retirado',
-    imagen: linea.product?.images?.[0]?.imageUrl ?? linea.course?.thumbnailUrl ?? null,
-    cantidad: linea.quantity,
-    precio: aNumero(linea.price),
-    total: redondear(aNumero(linea.price) * linea.quantity),
-    devolucion: null,
-  })),
-});
+
 
 /**
  * Le dice a cada linea de curso si todavia admite devolucion. Va aparte de
@@ -316,7 +257,21 @@ export const conDevoluciones = (
  * entrara un sol. Solo el servidor puede marcarlo pagado, cuando la pasarela se
  * lo confirme a el, nunca cuando se lo diga el cliente.
  */
-const ESTADO_INICIAL = 'pendiente';
+/**
+ * Estado con el que nace un pedido.
+ *
+ * Con tarjeta nace "iniciado" y no aparece en las compras del cliente: existe
+ * solo para fijar el monto en el servidor antes de cobrar. Si el cobro no entra,
+ * se queda ahi y el cliente nunca ve un pedido que no pago. Pasa a "pagado"
+ * cuando Culqi confirma.
+ *
+ * Por WhatsApp nace "pendiente" y si se ve: es el comprobante de lo que pidio
+ * mientras se coordina el pago.
+ */
+const estadoAlCrear = (metodoPago: string): string =>
+  metodoPago === 'whatsapp' ? 'pendiente' : ESTADO_INICIADO;
+
+export { aPedidoPublico, codigoDePedido, seleccionPedido };
 
 export const crearServicioPedidos = (
   deps: DependenciasPedidos,
@@ -371,7 +326,7 @@ export const crearServicioPedidos = (
     const pedido = await deps.crear({
       userId,
       metodoPago: datos.metodoPago,
-      estadoPago: ESTADO_INICIAL,
+      estadoPago: estadoAlCrear(datos.metodoPago),
       subtotal: redondear(subtotal),
       descuento: redondear(descuento),
       total: redondear(subtotal - descuento),

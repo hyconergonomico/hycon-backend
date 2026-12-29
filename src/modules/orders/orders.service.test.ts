@@ -145,8 +145,8 @@ describe('pedidos: crear', () => {
 
   // Decir "tarjeta" bastaba para quedar pagado sin que entrara un sol. El estado
   // del cobro no lo decide quien compra, lo confirma el servidor.
-  it.each(['tarjeta', 'yape', 'whatsapp'] as const)(
-    'pagando con %s el pedido nace pendiente de cobro',
+  it.each(['tarjeta', 'yape'] as const)(
+    'pagando con %s el pedido nace iniciado, no pagado',
     async (metodo) => {
       const deps = crearDeps();
       const servicio = crearServicioPedidos(deps);
@@ -156,12 +156,24 @@ describe('pedidos: crear', () => {
         4
       );
 
-      expect(resultado.estadoPago).toBe('pendiente');
-      expect(deps.crear).toHaveBeenCalledWith(
-        expect.objectContaining({ estadoPago: 'pendiente' })
-      );
+      expect(resultado.estadoPago).toBe('iniciado');
+      expect(deps.crear).toHaveBeenCalledWith(expect.objectContaining({ estadoPago: 'iniciado' }));
     }
   );
+
+  // Por WhatsApp no hay cobro que esperar: el pedido es el comprobante de lo
+  // que pidio y tiene que verse desde el primer momento
+  it('pagando por whatsapp el pedido nace pendiente y visible', async () => {
+    const deps = crearDeps();
+    const servicio = crearServicioPedidos(deps);
+
+    const resultado = await servicio.crear(
+      pedido([{ tipo: 'producto', uuid: UUID_CAJA, cantidad: 1 }], 'whatsapp'),
+      4
+    );
+
+    expect(resultado.estadoPago).toBe('pendiente');
+  });
 
   it('no deja comprar mas unidades de las que hay', async () => {
     const servicio = crearServicioPedidos(crearDeps());
