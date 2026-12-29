@@ -120,6 +120,15 @@ export const env = {
     carpeta: process.env.CLOUDINARY_CARPETA ?? 'hycon',
   },
 
+  // ---- Culqi ----
+  // La llave publica viaja al navegador a proposito: solo sirve para tokenizar.
+  // La privada se queda aqui y es la unica que puede mover dinero.
+  CULQI: {
+    llavePublica: process.env.CULQI_LLAVE_PUBLICA ?? '',
+    llavePrivada: process.env.CULQI_LLAVE_PRIVADA ?? '',
+    api: (process.env.CULQI_API || 'https://api.culqi.com/v2').replace(/\/+$/, ''),
+  },
+
   // ---- Correo saliente ----
   // Sin estas dos, las solicitudes se siguen guardando pero no se avisa a nadie
   CORREO: {
@@ -197,3 +206,21 @@ export const proveedorVideoActivo = (): ProveedorPedido => {
 /** Hay correo saliente solo con la clave y el remitente puestos. */
 export const correoActivo = (): boolean =>
   Boolean(env.CORREO.apiKey && env.CORREO.remitente);
+
+/**
+ * Se puede cobrar con tarjeta solo con las dos llaves puestas y del mismo
+ * entorno: mezclar una de prueba con una de produccion da cargos que fallan
+ * sin explicacion.
+ */
+export const culqiActivo = (): boolean => {
+  const { llavePublica, llavePrivada } = env.CULQI;
+  if (!llavePublica || !llavePrivada) return false;
+  return entornoDeLlave(llavePublica) === entornoDeLlave(llavePrivada);
+};
+
+/** 'test' o 'live' segun el prefijo pk_test_ / sk_live_ que usa Culqi */
+export const entornoDeLlave = (llave: string): 'test' | 'live' | null => {
+  if (/^(pk|sk)_test_/.test(llave)) return 'test';
+  if (/^(pk|sk)_live_/.test(llave)) return 'live';
+  return null;
+};
