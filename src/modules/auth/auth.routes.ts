@@ -12,17 +12,21 @@ import {
   cambiarPassword,
   cerrarSesion,
   iniciarSesion,
+  olvidePassword,
   perfil,
   quitarAvatar,
   registrar,
   renovarSesion,
+  restablecerPassword,
 } from './auth.controller';
 import {
   avatarSchema,
   cambioPasswordSchema,
   loginSchema,
+  olvidePasswordSchema,
   perfilSchema,
   registroSchema,
+  restablecerPasswordSchema,
 } from './auth.schema';
 
 // Freno por IP: complementa el bloqueo por cuenta frente a ataques que prueban
@@ -64,6 +68,11 @@ router.get('/me', protect, perfil);
 router.put('/me', protect, validate(perfilSchema), actualizarPerfil);
 // Cambiar la contrasena cierra las demas sesiones, por eso usa la cookie: mismo freno CSRF
 router.put('/me/password', protect, soloOrigenesPermitidos, limitePorIp, validate(cambioPasswordSchema), cambiarPassword);
+
+// Recuperacion: sin sesion, porque quien la pide es justo quien no puede entrar.
+// El limite por IP es lo unico que frena a quien quiera probar correos en masa
+router.post('/password/olvide', limitePorIp, validate(olvidePasswordSchema), olvidePassword);
+router.post('/password/restablecer', limitePorIp, validate(restablecerPasswordSchema), restablecerPassword);
 // Con Cloudinary la foto ya esta subida y solo llega su direccion
 router.put('/me/avatar', protect, validate(avatarSchema), fijarAvatar);
 // Sin Cloudinary, el archivo llega aqui y se guarda en disco

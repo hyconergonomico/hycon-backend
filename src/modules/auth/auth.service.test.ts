@@ -70,6 +70,17 @@ beforeEach(() => {
     revocarSesion: vi.fn().mockResolvedValue(undefined),
     revocarFamilia: vi.fn().mockResolvedValue(undefined),
     registrarEvento: vi.fn().mockResolvedValue(undefined),
+    crearPeticionRecuperacion: vi.fn().mockResolvedValue(undefined),
+    buscarPeticionPorHash: vi.fn().mockResolvedValue({
+      resetId: 'peticion-1',
+      userId: 1,
+      expiresAt: new Date(AHORA.getTime() + 30 * MINUTO),
+      usedAt: null,
+    }),
+    marcarPeticionUsada: vi.fn().mockResolvedValue(undefined),
+    anularPeticionesDe: vi.fn().mockResolvedValue(undefined),
+    desbloquearCuenta: vi.fn().mockResolvedValue(undefined),
+    enviarCorreoRecuperacion: vi.fn().mockResolvedValue(undefined),
     hashear: vi.fn().mockResolvedValue('hash-nuevo'),
     comparar: vi.fn(async (texto: string) => texto === 'correcta'),
     necesitaRehash: vi.fn().mockReturnValue(false),
@@ -424,5 +435,131 @@ describe('foto de perfil', () => {
     await expect(servicio().actualizarAvatar(1, imagen)).resolves.toMatchObject({
       avatarUrl: 'http://localhost:4000/uploads/imagenes/nueva.webp',
     });
+  });
+});
+
+describe('pedir recuperar la contrasena', () => {
+  it('crea la peticion y manda el correo', async () => {
+    await servicio().pedirRecuperacion({ email: 'info@hycon.lat' }, contexto);
+
+    expect(deps.crearPeticionRecuperacion).toHaveBeenCalledWith(
+      expect.objectContaining({ userId: 1, ip: '10.0.0.1' })
+    );
+    expect(deps.enviarCorreoRecuperacion).toHaveBeenCalledWith(
+      expect.objectContaining({ para: 'info@hycon.lat', nombre: 'Esau' })
+    );
+  });
+
+  // Lo que se guarda es el hash; el token solo viaja al correo
+  it('guarda el hash y manda el token', async () => {
+    await servicio().pedirRecuperacion({ email: 'info@hycon.lat' }, contexto);
+
+    const guardado = vi.mocked(deps.crearPeticionRecuperacion).mock.calls[0][0];
+    const enviado = vi.mocked(deps.enviarCorreoRecuperacion).mock.calls[0][0];
+
+    expect(guardado.tokenHash).toBe(hashToken(enviado.token));
+    expect(guardado.tokenHash).not.toBe(enviado.token);
+  });
+
+  it('un enlace nuevo deja sin valor a los anteriores', async () => {
+    await servicio().pedirRecuperacion({ email: 'info@hycon.lat' }, contexto);
+
+    expect(deps.anularPeticionesDe).toHaveBeenCalledWith(1, AHORA);
+  });
+
+  // Si fallara o tardara distinto, se podria averiguar que correos existen
+  it('con un correo sin cuenta no falla ni manda nada', async () => {
+    vi.mocked(deps.buscarUsuarioPorEmail).mockResolvedValue(null);
+
+    await expect(servicio().pedirRecuperacion({ email: 'nadie@hycon.lat' }, contexto)).resolves.toBeUndefined();
+    expect(deps.crearPeticionRecuperacion).not.toHaveBeenCalled();
+    expect(deps.enviarCorreoRecuperacion).not.toHaveBeenCalled();
+  });
+
+  it('aunque no exista la cuenta, queda anotado el intento', async () => {
+    vi.mocked(deps.buscarUsuarioPorEmail).mockResolvedValue(null);
+
+    await servicio().pedirRecuperacion({ email: 'nadie@hycon.lat' }, contexto);
+
+    expect(deps.registrarEvento).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'RECUPERACION_DESCONOCIDA', email: 'nadie@hycon.lat' })
+    );
+  });
+});
+
+describe('restablecer la contrasena con el enlace', () => {
+  const peticion = { token: 'a'.repeat(64), nueva: 'cafetera-de-arequipa-24' };
+
+  it('busca la peticion por el hash del token, no por el token', async () => {
+    await servicio().restablecerPassword(peticion, contexto);
+
+    expect(deps.buscarPeticionPorHash).toHaveBeenCalledWith(hashToken(peticion.token));
+  });
+
+  it('cambia la contrasena y marca el enlace como usado', async () => {
+    await servicio().restablecerPassword(peticion, contexto);
+
+    expect(deps.cambiarPassword).toHaveBeenCalledWith(1, 'hash-nuevo');
+    expect(deps.marcarPeticionUsada).toHaveBeenCalledWith('peticion-1', AHORA);
+  });
+
+  // Quien hubiera entrado con la contrasena vieja deja de tener acceso
+  it('cierra todas las sesiones', async () => {
+    await servicio().restablecerPassword(peticion, contexto);
+
+    expect(deps.revocarSesionesDe).toHaveBeenCalledWith(1, AHORA);
+  });
+
+  // Sin esto, quien recupera por haberse bloqueado seguiria sin poder entrar
+  it('levanta el bloqueo por intentos fallidos', async () => {
+    await servicio().restablecerPassword(peticion, contexto);
+
+    expect(deps.desbloquearCuenta).toHaveBeenCalledWith(1);
+  });
+
+  it('un enlace ya usado no vale', async () => {
+    vi.mocked(deps.buscarPeticionPorHash).mockResolvedValue({
+      resetId: 'peticion-1',
+      userId: 1,
+      expiresAt: new Date(AHORA.getTime() + 30 * MINUTO),
+      usedAt: AHORA,
+    });
+
+    await expect(servicio().restablecerPassword(peticion, contexto)).rejects.toThrow(/ya no sirve/i);
+    expect(deps.cambiarPassword).not.toHaveBeenCalled();
+  });
+
+  it('un enlace caducado no vale', async () => {
+    vi.mocked(deps.buscarPeticionPorHash).mockResolvedValue({
+      resetId: 'peticion-1',
+      userId: 1,
+      expiresAt: new Date(AHORA.getTime() - MINUTO),
+      usedAt: null,
+    });
+
+    await expect(servicio().restablecerPassword(peticion, contexto)).rejects.toThrow(/ya no sirve/i);
+    expect(deps.cambiarPassword).not.toHaveBeenCalled();
+  });
+
+  it('un token inventado no vale', async () => {
+    vi.mocked(deps.buscarPeticionPorHash).mockResolvedValue(null);
+
+    await expect(servicio().restablecerPassword(peticion, contexto)).rejects.toThrow(/ya no sirve/i);
+  });
+
+  // La politica mira el nombre y el correo del dueno de la cuenta
+  it('rechaza una contrasena que sale de sus propios datos', async () => {
+    await expect(
+      servicio().restablecerPassword({ ...peticion, nueva: 'hycon-morales-2026' }, contexto)
+    ).rejects.toThrow();
+    expect(deps.cambiarPassword).not.toHaveBeenCalled();
+  });
+
+  it('deja anotado el cambio', async () => {
+    await servicio().restablecerPassword(peticion, contexto);
+
+    expect(deps.registrarEvento).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'PASSWORD_RESTABLECIDA', userId: 1 })
+    );
   });
 });

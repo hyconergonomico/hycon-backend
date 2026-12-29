@@ -4,12 +4,15 @@ import { manejar } from '../../core/utils/controlador';
 import { authService } from './auth.service';
 import { borrarCookieSesion, escribirCookieSesion, NOMBRE_COOKIE_SESION } from './auth.cookies';
 import { exigirArchivo } from '../uploads/uploads.middleware';
+import { RESPUESTA_NEUTRA } from './auth.recuperacion';
 import type {
   AvatarInput,
   CambioPasswordInput,
   LoginInput,
+  OlvidePasswordInput,
   PerfilInput,
   RegistroInput,
+  RestablecerPasswordInput,
 } from './auth.schema';
 import type { ContextoPeticion, SesionIniciada } from './auth.types';
 
@@ -89,6 +92,18 @@ export const cambiarPassword = manejar(async (req, res) => {
     contextoDe(req)
   );
   res.status(204).end();
+});
+
+export const olvidePassword = manejar(async (req, res) => {
+  await authService.pedirRecuperacion(req.body as OlvidePasswordInput, contextoDe(req));
+  // Siempre lo mismo, exista o no la cuenta: si cambiara, se podria averiguar
+  // que correos estan registrados probandolos uno a uno
+  res.status(200).json({ success: true, message: RESPUESTA_NEUTRA });
+});
+
+export const restablecerPassword = manejar(async (req, res) => {
+  await authService.restablecerPassword(req.body as RestablecerPasswordInput, contextoDe(req));
+  res.status(200).json({ success: true, message: 'Tu contrasena quedo cambiada. Ya puedes entrar.' });
 });
 
 export const actualizarAvatar = manejar(async (req, res) => {

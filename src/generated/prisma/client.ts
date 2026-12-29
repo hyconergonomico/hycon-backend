@@ -145,6 +145,13 @@ export type FormAnswer = Prisma.FormAnswerModel
  */
 export type Session = Prisma.SessionModel
 /**
+ * Model PasswordReset
+ * *
+ *  * Peticion de recuperacion de contrasena. Se guarda el hash del token y no el
+ *  * token: quien lea la base no puede entrar a ninguna cuenta con lo que hay ahi.
+ */
+export type PasswordReset = Prisma.PasswordResetModel
+/**
  * Model AuthEvent
  * 
  */

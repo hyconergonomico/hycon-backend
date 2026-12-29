@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { createHash, randomBytes, randomUUID } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
 import { prisma } from '../../core/database/prisma';
 import { env } from '../../core/config/env';
 import { AppError, ErrorDemasiadosIntentos } from '../../core/errors/AppError';
@@ -7,8 +7,26 @@ import { almacenImagenes } from '../uploads/uploads.service';
 import { firmarToken } from '../../core/utils/jwt';
 import { crearRegistroIntentos, type RegistroIntentos } from './auth.intentos';
 import { aUsuarioPublico } from './auth.mapper';
+import { hashToken } from './auth.tokens';
 import { evaluarPassword } from './auth.politica';
-import type { CambioPasswordInput, LoginInput, PerfilInput, RegistroInput } from './auth.schema';
+import { correo } from '../../core/correo/correo.service';
+import {
+  asuntoRecuperacion,
+  crearTokenRecuperacion,
+  enlaceDeRecuperacion,
+  htmlRecuperacion,
+  motivoEnlaceInvalido,
+  textoRecuperacion,
+  type PeticionGuardada,
+} from './auth.recuperacion';
+import type {
+  CambioPasswordInput,
+  LoginInput,
+  OlvidePasswordInput,
+  PerfilInput,
+  RegistroInput,
+  RestablecerPasswordInput,
+} from './auth.schema';
 import type {
   ContextoPeticion,
   EventoAcceso,
@@ -47,6 +65,11 @@ export const POLITICA_POR_DEFECTO: PoliticaAcceso = {
   sesionMs: env.SESION_HORAS * 3_600_000,
   sesionRecordarMs: env.SESION_RECORDAR_DIAS * 86_400_000,
 };
+
+export interface PeticionRecuperacion extends PeticionGuardada {
+  resetId: string;
+  userId: number;
+}
 
 // Dependencias inyectables: en produccion son Prisma, bcrypt y el reloj real;
 // en las pruebas se sustituyen por dobles sin tocar la base de datos
@@ -90,6 +113,20 @@ export interface DependenciasAuth {
 
   registrarEvento(evento: EventoAcceso): Promise<void>;
 
+  crearPeticionRecuperacion(datos: {
+    userId: number;
+    tokenHash: string;
+    expiresAt: Date;
+    ip?: string;
+  }): Promise<void>;
+  buscarPeticionPorHash(tokenHash: string): Promise<PeticionRecuperacion | null>;
+  marcarPeticionUsada(resetId: string, cuando: Date): Promise<void>;
+  // Un enlace nuevo deja sin valor a los anteriores
+  anularPeticionesDe(userId: number, cuando: Date): Promise<void>;
+  // Tras recuperar, entrar no debe chocar con un bloqueo por intentos fallidos
+  desbloquearCuenta(userId: number): Promise<void>;
+  enviarCorreoRecuperacion(datos: { para: string; nombre: string; token: string }): Promise<void>;
+
   hashear(texto: string): Promise<string>;
   comparar(texto: string, hash: string): Promise<boolean>;
   necesitaRehash(hash: string): boolean;
@@ -114,7 +151,7 @@ const seleccionConRol = {
 } as const;
 
 // En la base solo se guarda el hash del token de sesion
-export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
+export { hashToken };
 
 // Los campos de texto se recortan al tamano de la columna
 const recortar = (texto: string | undefined, maximo: number) => texto?.slice(0, maximo);
@@ -189,6 +226,44 @@ export const dependenciasReales: DependenciasAuth = {
     await prisma.authEvent.create({
       data: { ...evento, email: recortar(email, 150), ip: recortar(ip, 64), userAgent: recortar(userAgent, 300) },
     });
+  },
+
+  crearPeticionRecuperacion: async ({ userId, tokenHash, expiresAt, ip }) => {
+    await prisma.passwordReset.create({
+      data: { userId, tokenHash, expiresAt, ip: recortar(ip, 64) },
+    });
+  },
+  buscarPeticionPorHash: (tokenHash) =>
+    prisma.passwordReset.findUnique({
+      where: { tokenHash },
+      select: { resetId: true, userId: true, expiresAt: true, usedAt: true },
+    }),
+  marcarPeticionUsada: async (resetId, cuando) => {
+    await prisma.passwordReset.update({ where: { resetId }, data: { usedAt: cuando } });
+  },
+  anularPeticionesDe: async (userId, cuando) => {
+    await prisma.passwordReset.updateMany({
+      where: { userId, usedAt: null },
+      data: { usedAt: cuando },
+    });
+  },
+  desbloquearCuenta: async (userId) => {
+    await prisma.user.update({
+      where: { userId },
+      data: { failedLoginAttempts: 0, lockedUntil: null },
+    });
+  },
+  enviarCorreoRecuperacion: async ({ para, nombre, token }) => {
+    const enlace = enlaceDeRecuperacion(env.SITIO_URL, token);
+    const salio = await correo.enviar({
+      para,
+      asunto: asuntoRecuperacion,
+      texto: textoRecuperacion(nombre, enlace),
+      html: htmlRecuperacion(nombre, enlace),
+    });
+    // Sin Resend configurado el enlace queda en el registro: asi se puede
+    // recuperar una cuenta en desarrollo sin montar el correo
+    if (!salio) console.warn(`[auth] enlace de recuperacion para ${para}: ${enlace}`);
   },
 
   hashear: (texto) => bcrypt.hash(texto, RONDAS_BCRYPT),
@@ -438,6 +513,78 @@ export const crearServicioAuth = (deps: DependenciasAuth, politica: PoliticaAcce
         opciones.tokenSesionActual ? hashToken(opciones.tokenSesionActual) : undefined
       );
       await registrar({ type: 'PASSWORD_CAMBIADA', userId, email: usuario.email, ...contexto });
+    },
+
+    /**
+     * Pide el enlace para crear una contrasena nueva.
+     * No dice si el correo existe ni lanza error cuando no: si la respuesta
+     * cambiara, cualquiera podria averiguar que correos estan registrados.
+     */
+    async pedirRecuperacion(
+      { email }: OlvidePasswordInput,
+      contexto: ContextoPeticion = {}
+    ): Promise<void> {
+      const usuario = await deps.buscarUsuarioPorEmail(email);
+      if (!usuario) {
+        await registrar({ type: 'RECUPERACION_DESCONOCIDA', email, ...contexto });
+        return;
+      }
+
+      const ahora = deps.ahora();
+      await deps.anularPeticionesDe(usuario.userId, ahora);
+
+      const { token, tokenHash, expiresAt } = crearTokenRecuperacion(ahora);
+      await deps.crearPeticionRecuperacion({
+        userId: usuario.userId,
+        tokenHash,
+        expiresAt,
+        ip: contexto.ip,
+      });
+      await deps.enviarCorreoRecuperacion({
+        para: usuario.email,
+        nombre: usuario.name,
+        token,
+      });
+      await registrar({
+        type: 'RECUPERACION_PEDIDA',
+        userId: usuario.userId,
+        email: usuario.email,
+        ...contexto,
+      });
+    },
+
+    /**
+     * Pone la contrasena nueva con el token que llego por correo.
+     * Al terminar cierra todas las sesiones: quien hubiera entrado con la
+     * contrasena vieja deja de tener acceso.
+     */
+    async restablecerPassword(
+      { token, nueva }: RestablecerPasswordInput,
+      contexto: ContextoPeticion = {}
+    ): Promise<void> {
+      const ahora = deps.ahora();
+      const peticion = await deps.buscarPeticionPorHash(hashToken(token));
+      const motivo = motivoEnlaceInvalido(peticion, ahora);
+      if (motivo || !peticion) throw new AppError(motivo ?? 'El enlace ya no sirve', 400);
+
+      const usuario = await deps.buscarUsuarioPorId(peticion.userId);
+      if (!usuario) throw new AppError('El enlace ya no sirve', 400);
+
+      // La politica tambien mira el nombre y el correo de este usuario
+      const floja = evaluarPassword(nueva, usuario);
+      if (floja) throw new AppError(floja, 422);
+
+      await deps.cambiarPassword(usuario.userId, await deps.hashear(nueva));
+      await deps.marcarPeticionUsada(peticion.resetId, ahora);
+      await deps.anularPeticionesDe(usuario.userId, ahora);
+      await deps.desbloquearCuenta(usuario.userId);
+      await deps.revocarSesionesDe(usuario.userId, ahora);
+      await registrar({
+        type: 'PASSWORD_RESTABLECIDA',
+        userId: usuario.userId,
+        email: usuario.email,
+        ...contexto,
+      });
     },
 
     /** Guarda la foto nueva y borra del disco la anterior. */

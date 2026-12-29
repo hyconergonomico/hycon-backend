@@ -78,8 +78,33 @@ export const avatarSchema = z.object({
     .max(500, 'La direccion es demasiado larga'),
 });
 
+// Pedir el enlace. El correo se normaliza igual que al entrar para que
+// "Ana@Hycon.lat" y "ana@hycon.lat" encuentren la misma cuenta.
+export const olvidePasswordSchema = z.object({
+  email: z
+    .string({ message: 'Escribe tu correo' })
+    .trim()
+    .toLowerCase()
+    .email('El correo no es valido')
+    .max(150),
+});
+
+// Poner la contrasena nueva con el token que llego por correo
+export const restablecerPasswordSchema = z.object({
+  token: z
+    .string({ message: 'Falta el enlace de recuperacion' })
+    .trim()
+    .regex(/^[a-f0-9]{64}$/, 'El enlace no es valido'),
+  nueva: z.string({ message: 'La contrasena es obligatoria' }).superRefine((valor, contexto) => {
+    const motivo = evaluarPassword(valor);
+    if (motivo) contexto.addIssue({ code: 'custom', message: motivo });
+  }),
+});
+
 export type RegistroInput = z.infer<typeof registroSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type PerfilInput = z.infer<typeof perfilSchema>;
 export type CambioPasswordInput = z.infer<typeof cambioPasswordSchema>;
 export type AvatarInput = z.infer<typeof avatarSchema>;
+export type OlvidePasswordInput = z.infer<typeof olvidePasswordSchema>;
+export type RestablecerPasswordInput = z.infer<typeof restablecerPasswordSchema>;

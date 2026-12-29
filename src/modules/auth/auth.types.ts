@@ -65,6 +65,10 @@ export type TipoEventoAcceso =
   | 'LOGOUT'
   | 'PERFIL_ACTUALIZADO'
   | 'PASSWORD_CAMBIADA'
+  | 'RECUPERACION_PEDIDA'
+  // Alguien pidio recuperar un correo que no tiene cuenta: no se le dice, pero queda anotado
+  | 'RECUPERACION_DESCONOCIDA'
+  | 'PASSWORD_RESTABLECIDA'
   | 'AVATAR_ACTUALIZADO';
 
 export interface EventoAcceso extends ContextoPeticion {

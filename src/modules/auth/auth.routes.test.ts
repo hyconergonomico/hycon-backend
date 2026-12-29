@@ -10,6 +10,8 @@ vi.mock('./auth.service', () => ({
     obtenerPerfil: vi.fn(),
     actualizarPerfil: vi.fn(),
     cambiarPassword: vi.fn(),
+    pedirRecuperacion: vi.fn(),
+    restablecerPassword: vi.fn(),
     actualizarAvatar: vi.fn(),
     quitarAvatar: vi.fn(),
   },
@@ -323,5 +325,110 @@ describe('perfil del usuario', () => {
     expect(respuesta.status).toBe(200);
     expect(respuesta.body.data.usuario.avatarUrl).toBeNull();
     expect(authService.quitarAvatar).toHaveBeenCalledWith(7, expect.any(Object));
+  });
+});
+
+describe('POST /api/v1/auth/password/olvide', () => {
+  beforeEach(() => {
+    vi.mocked(authService.pedirRecuperacion).mockReset().mockResolvedValue(undefined);
+  });
+
+  it('acepta el correo y pide el enlace', async () => {
+    const respuesta = await request(app)
+      .post('/api/v1/auth/password/olvide')
+      .send({ email: 'info@hycon.lat' });
+
+    expect(respuesta.status).toBe(200);
+    expect(authService.pedirRecuperacion).toHaveBeenCalledWith(
+      { email: 'info@hycon.lat' },
+      expect.any(Object)
+    );
+  });
+
+  // Dos correos distintos deben dar la misma respuesta, letra por letra
+  it('responde igual exista o no la cuenta', async () => {
+    const conCuenta = await request(app)
+      .post('/api/v1/auth/password/olvide')
+      .send({ email: 'info@hycon.lat' });
+    const sinCuenta = await request(app)
+      .post('/api/v1/auth/password/olvide')
+      .send({ email: 'nadie@hycon.lat' });
+
+    expect(sinCuenta.status).toBe(conCuenta.status);
+    expect(sinCuenta.body).toEqual(conCuenta.body);
+  });
+
+  it('el correo mal escrito se rechaza antes de llegar al servicio', async () => {
+    const respuesta = await request(app).post('/api/v1/auth/password/olvide').send({ email: 'esto-no-es-correo' });
+
+    expect(respuesta.status).toBe(422);
+    expect(authService.pedirRecuperacion).not.toHaveBeenCalled();
+  });
+
+  // Entrar siempre es con minusculas: si no, la cuenta no se encontraria
+  it('normaliza el correo a minusculas', async () => {
+    await request(app).post('/api/v1/auth/password/olvide').send({ email: '  INFO@Hycon.LAT ' });
+
+    expect(authService.pedirRecuperacion).toHaveBeenCalledWith(
+      { email: 'info@hycon.lat' },
+      expect.any(Object)
+    );
+  });
+});
+
+describe('POST /api/v1/auth/password/restablecer', () => {
+  const token = 'b'.repeat(64);
+
+  beforeEach(() => {
+    vi.mocked(authService.restablecerPassword).mockReset().mockResolvedValue(undefined);
+  });
+
+  it('cambia la contrasena con el token del correo', async () => {
+    const respuesta = await request(app)
+      .post('/api/v1/auth/password/restablecer')
+      .send({ token, nueva: 'cafetera-de-arequipa-24' });
+
+    expect(respuesta.status).toBe(200);
+    expect(authService.restablecerPassword).toHaveBeenCalledWith(
+      { token, nueva: 'cafetera-de-arequipa-24' },
+      expect.any(Object)
+    );
+  });
+
+  it('un token con otra forma se rechaza antes de tocar la base', async () => {
+    const respuesta = await request(app)
+      .post('/api/v1/auth/password/restablecer')
+      .send({ token: 'corto', nueva: 'cafetera-de-arequipa-24' });
+
+    expect(respuesta.status).toBe(422);
+    expect(authService.restablecerPassword).not.toHaveBeenCalled();
+  });
+
+  it('una contrasena floja se rechaza antes de tocar la base', async () => {
+    const respuesta = await request(app)
+      .post('/api/v1/auth/password/restablecer')
+      .send({ token, nueva: '123456' });
+
+    expect(respuesta.status).toBe(422);
+    expect(authService.restablecerPassword).not.toHaveBeenCalled();
+  });
+
+  it('un enlace que ya no sirve responde 400', async () => {
+    vi.mocked(authService.restablecerPassword).mockRejectedValue(new AppError('El enlace ya no sirve', 400));
+
+    const respuesta = await request(app)
+      .post('/api/v1/auth/password/restablecer')
+      .send({ token, nueva: 'cafetera-de-arequipa-24' });
+
+    expect(respuesta.status).toBe(400);
+  });
+
+  // No hace falta estar dentro: quien la pide es justo quien no puede entrar
+  it('no exige sesion', async () => {
+    const respuesta = await request(app)
+      .post('/api/v1/auth/password/restablecer')
+      .send({ token, nueva: 'cafetera-de-arequipa-24' });
+
+    expect(respuesta.status).not.toBe(401);
   });
 });
