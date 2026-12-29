@@ -21,11 +21,14 @@ RUN pnpm install --frozen-lockfile --prod
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
-# Las subidas viven en un volumen: no se pierden al recrear el contenedor
-RUN mkdir -p /app/uploads
+RUN addgroup -S app && adduser -S app -G app
 COPY --from=deps /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
-COPY package.json ./
+COPY package.json prisma7.config.ts ./
 COPY prisma ./prisma
+# Las subidas viven en un volumen: no se pierden al recrear el contenedor
+RUN mkdir -p /app/uploads && chown -R app:app /app/uploads
+USER app
 EXPOSE 4000
-CMD ["node", "dist/server.js"]
+# Las migraciones corren al arrancar: el contenedor es el unico que llega a la base
+CMD ["sh", "-c", "node_modules/.bin/prisma migrate deploy --config prisma7.config.ts && node dist/server.js"]
