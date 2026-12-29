@@ -14,9 +14,9 @@ const prisma = vi.hoisted(() => ({
 
 vi.mock('../../core/database/prisma', () => ({ prisma }));
 
-const { dependenciasReales: depsLecciones } = await import('../catalog/lecciones.service');
-const { dependenciasReales: depsCertificados } = await import('./certificados.service');
-const { dependenciasReales: depsLms } = await import('./lms.service');
+import { dependenciasReales as depsLecciones } from '../catalog/lecciones.service';
+import { dependenciasReales as depsCertificados } from './certificados.service';
+import { dependenciasReales as depsLms } from './lms.service';
 
 const condicionDe = (llamada: { where?: unknown }) => JSON.stringify(llamada.where ?? {});
 

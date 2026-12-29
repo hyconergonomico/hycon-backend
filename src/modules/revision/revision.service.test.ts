@@ -10,7 +10,7 @@ import {
 interface Pedido {
   uuid: string;
   userId: number;
-  cursoId: number;
+  cursoId: number | null;
 }
 
 /**

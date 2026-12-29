@@ -38,6 +38,7 @@ const cursoEnBase: CursoBase = {
   videoUrl: null,
   thumbnailUrl: 'http://localhost:4000/uploads/imagenes/vieja.png',
   durationMinutes: 90,
+  previewSeconds: 60,
   price: { toString: () => '120.00' },
   discountPrice: null,
   status: 'active',
@@ -52,7 +53,7 @@ const datosProducto: ProductoInput = {
   shippingAgencies: ['shalom'],
 };
 
-const datosCurso: CursoInput = { name: 'Curso', price: 120, status: 'active' };
+const datosCurso: CursoInput = { name: 'Curso', price: 120, previewSegundos: 60, status: 'active' };
 
 const primeraPagina = { estado: 'active' as const, pagina: 1, porPagina: 6 };
 

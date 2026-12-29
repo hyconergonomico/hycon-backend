@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import { codigoDePedido, crearServicioPedidos, type DependenciasPedidos } from './orders.service';
-import type { ArticuloCobrable, PedidoBase, PedidoNuevo } from './orders.types';
+import type { ArticuloCobrable, PedidoBase, PedidoNuevo, PedidoPublico } from './orders.types';
 import type { MisPedidosQuery, PedidoInput } from './orders.schema';
-import { textoParaElCliente } from './orders.correo';
+import { textoParaElCliente, type AvisoPedido } from './orders.correo';
 
 const UUID_CAJA = '7b73989c-0719-4c06-bd1e-8c7ae193a432';
 const UUID_SILLA = '01a0e08a-6cf7-726e-bf81-60859ae9882b';
@@ -53,7 +53,7 @@ const pedidoEnBase = (datos: PedidoNuevo): PedidoBase => ({
     itemType: linea.tipo === 'producto' ? 'product' : 'course',
     quantity: linea.cantidad,
     price: { toString: () => linea.precio.toFixed(2) },
-    product: linea.productId ? { name: 'Caja de carton' } : null,
+    product: linea.productId ? { name: 'Caja de carton', images: [] } : null,
     course: linea.courseId ? { courseId: linea.courseId, name: 'Logistica de ultima milla', thumbnailUrl: null } : null,
   })),
   payments: [{ provider: datos.metodoPago }],
@@ -82,19 +82,20 @@ const pedido = (
 
 /** Aviso de mentira que apunta lo que se mando, para poder comprobarlo. */
 const crearAviso = () => {
-  const enviados: { codigo: string; correo: string; texto: string }[] = [];
-  return {
-    enviados,
-    aviso: {
-      nuevo: vi.fn(async (pedidoPublico, cliente) => {
-        enviados.push({
-          codigo: pedidoPublico.codigo,
-          correo: cliente.correo,
-          texto: textoParaElCliente(pedidoPublico, cliente.nombre),
-        });
-      }),
-    },
-  };
+  const enviados: { tipo: string; codigo: string; correo: string; texto: string }[] = [];
+  // Doble del aviso: en vez de mandar el correo apunta lo que habria mandado
+  const apuntar = (tipo: string) =>
+    vi.fn(async (pedidoPublico: PedidoPublico, cliente: { nombre: string; correo: string }) => {
+      enviados.push({
+        tipo,
+        codigo: pedidoPublico.codigo,
+        correo: cliente.correo,
+        texto: textoParaElCliente(pedidoPublico, cliente.nombre),
+      });
+    });
+  const aviso: AvisoPedido = { nuevo: apuntar('nuevo'), pagado: apuntar('pagado') };
+
+  return { enviados, aviso };
 };
 
 describe('pedidos: crear', () => {
@@ -426,7 +427,10 @@ describe('constancia del pedido', () => {
   });
 
   it('un correo caido no tumba el pedido', async () => {
-    const aviso = { nuevo: vi.fn().mockRejectedValue(new Error('Resend fuera de servicio')) };
+    const aviso: AvisoPedido = {
+      nuevo: vi.fn().mockRejectedValue(new Error('Resend fuera de servicio')),
+      pagado: vi.fn(async () => {}),
+    };
     const servicio = crearServicioPedidos(crearDeps(), aviso);
 
     const creado = await servicio.crear(pedido([{ tipo: 'producto', uuid: UUID_CAJA, cantidad: 1 }]), 4);

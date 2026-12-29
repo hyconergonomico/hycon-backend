@@ -3,14 +3,12 @@ import request from 'supertest';
 import { rmSync } from 'fs';
 
 // La carpeta de subidas se fija antes de importar la app, que lee env al cargarse
-const { carpetaSubidas } = await vi.hoisted(async () => {
-  const os = await import('os');
-  const ruta = await import('path');
-  const fs = await import('fs');
-  const carpeta = fs.mkdtempSync(ruta.join(os.tmpdir(), 'hycon-app-test-'));
+const carpetaSubidas = vi.hoisted(() => {
+  // vi.hoisted corre antes que los imports: aqui solo se puede usar el proceso
+  const carpeta = `${process.env.TMPDIR || process.env.TEMP || '/tmp'}/hycon-app-test-${process.pid}`;
   process.env.UPLOADS_DIR = carpeta;
   process.env.PUBLIC_URL = 'http://localhost:4000';
-  return { carpetaSubidas: carpeta };
+  return carpeta;
 });
 
 // Las rutas se prueban sin base de datos: el servicio se sustituye

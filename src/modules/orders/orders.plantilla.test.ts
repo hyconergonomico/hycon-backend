@@ -1,6 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import { correoDelPedido } from './orders.plantilla';
-import type { PedidoPublico } from './orders.types';
+import type { LineaPublica, PedidoPublico } from './orders.types';
+
+// Cada prueba dice solo lo que mira de la linea; el resto queda por defecto
+const linea = (cambios: Partial<LineaPublica> = {}): LineaPublica => ({
+  tipo: 'producto',
+  nombre: 'Articulo',
+  cantidad: 1,
+  precio: 0,
+  total: 0,
+  imagen: null,
+  devolucion: null,
+  ...cambios,
+});
 
 const pedido = (cambios: Partial<PedidoPublico> = {}): PedidoPublico => ({
   uuid: '0192f0aa-1111-7000-8000-000000000001',
@@ -13,14 +25,12 @@ const pedido = (cambios: Partial<PedidoPublico> = {}): PedidoPublico => ({
   createdAt: '2026-12-11T12:00:00.000Z',
   comprobante: { tipo: 'boleta', ruc: null, razonSocial: null },
   items: [
-    {
-      tipo: 'producto',
+    linea({
       nombre: 'Soporte doble para monitores',
-      cantidad: 1,
       precio: 522,
       total: 522,
       imagen: 'https://cdn.hycon.lat/soporte.webp',
-    },
+    }),
   ],
   ...cambios,
 });
@@ -50,7 +60,7 @@ describe('correo del pedido', () => {
 
   it('sin foto deja un hueco, no una imagen rota', () => {
     const sinFoto = pedido({
-      items: [{ tipo: 'curso', nombre: 'Ergonomía', cantidad: 1, precio: 100, total: 100, imagen: null }],
+      items: [linea({ tipo: 'curso', nombre: 'Ergonomía', precio: 100, total: 100 })],
     });
 
     expect(pintar(sinFoto)).not.toContain('<img src="null"');
@@ -58,16 +68,7 @@ describe('correo del pedido', () => {
 
   it('escapa el nombre del articulo', () => {
     const peligroso = pedido({
-      items: [
-        {
-          tipo: 'producto',
-          nombre: 'Soporte <script>alert(1)</script> & cable',
-          cantidad: 1,
-          precio: 10,
-          total: 10,
-          imagen: null,
-        },
-      ],
+      items: [linea({ nombre: 'Soporte <script>alert(1)</script> & cable', precio: 10, total: 10 })],
     });
 
     const html = pintar(peligroso);
@@ -186,7 +187,7 @@ describe('envio y devolucion', () => {
   // Un curso no se envia: hablar de domicilio y de empaque seria absurdo
   it('en un pedido de solo cursos no habla de envio', () => {
     const soloCurso = pedido({
-      items: [{ tipo: 'curso', nombre: 'Ergonomía en oficina', cantidad: 1, precio: 199, total: 199, imagen: null }],
+      items: [linea({ tipo: 'curso', nombre: 'Ergonomía en oficina', precio: 199, total: 199 })],
     });
     const html = pintar(soloCurso);
 
@@ -198,8 +199,8 @@ describe('envio y devolucion', () => {
   it('cuenta las unidades compradas en el encabezado', () => {
     const html = pintar(pedido({
       items: [
-        { tipo: 'producto', nombre: 'Silla', cantidad: 2, precio: 100, total: 200, imagen: null },
-        { tipo: 'producto', nombre: 'Mesa', cantidad: 1, precio: 322, total: 322, imagen: null },
+        linea({ nombre: 'Silla', cantidad: 2, precio: 100, total: 200 }),
+        linea({ nombre: 'Mesa', precio: 322, total: 322 }),
       ],
     }));
 
@@ -210,7 +211,7 @@ describe('envio y devolucion', () => {
   // Un nombre con comillas o < rompia el correo entero
   it('escapa el nombre del articulo', () => {
     const html = pintar(pedido({
-      items: [{ tipo: 'producto', nombre: 'Soporte <b>"XL"</b> & más', cantidad: 1, precio: 10, total: 10, imagen: null }],
+      items: [linea({ nombre: 'Soporte <b>"XL"</b> & más', precio: 10, total: 10 })],
     }));
 
     expect(html).not.toContain('<b>"XL"</b>');

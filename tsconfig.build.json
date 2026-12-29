@@ -1,0 +1,5 @@
+{
+  // El build no compila las pruebas: tsconfig.json si las comprueba, pero a dist no van
+  "extends": "./tsconfig.json",
+  "exclude": ["node_modules", "dist", "src/**/*.test.ts"]
+}

@@ -215,6 +215,7 @@ describe('registrar', () => {
     email: 'ana@hycon.com',
     password: 'cafe con leche y pan',
     recordar: false,
+    consentVersion: 'v1',
   };
 
   beforeEach(() => {
