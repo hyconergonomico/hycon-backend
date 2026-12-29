@@ -6,7 +6,6 @@ import type {
   DecimalCompatible,
   Paginacion,
   ProductoBase,
-  ProductoDetallePublico,
   ProductoPublico,
 } from './catalog.types';
 
@@ -17,6 +16,15 @@ const aNumero = (valor: DecimalCompatible | null): number | null =>
 export const aProductoPublico = (producto: ProductoBase): ProductoPublico => {
   const principal =
     producto.images.find((imagen) => imagen.isThumbnail) ?? producto.images[0] ?? null;
+  // La galeria sale siempre con la principal delante: la ficha la usa como portada
+  const galeria = principal
+    ? [
+        principal.imageUrl,
+        ...producto.images
+          .map((imagen) => imagen.imageUrl)
+          .filter((url) => url !== principal.imageUrl),
+      ]
+    : [];
 
   return {
     uuid: producto.uuid,
@@ -31,17 +39,8 @@ export const aProductoPublico = (producto: ProductoBase): ProductoPublico => {
     shippingAgencies: resolverAgencias(producto.shippingAgencies ?? []),
     status: producto.status,
     imageUrl: principal ? principal.imageUrl : null,
+    imageUrls: galeria,
     createdAt: producto.createdAt.toISOString(),
-  };
-};
-
-export const aProductoDetallePublico = (producto: ProductoBase): ProductoDetallePublico => {
-  const publico = aProductoPublico(producto);
-  return {
-    ...publico,
-    imageUrls: publico.imageUrl
-      ? [publico.imageUrl, ...producto.images.filter((imagen) => imagen.imageUrl !== publico.imageUrl).map((imagen) => imagen.imageUrl)]
-      : [],
   };
 };
 

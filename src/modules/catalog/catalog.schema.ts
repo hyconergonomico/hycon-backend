@@ -35,6 +35,20 @@ const urlOpcional = z.preprocess(
     .optional()
 );
 
+// Tope de fotos por producto: suficiente para mostrarlo por todos sus lados
+// sin que la ficha tarde en cargar en un movil.
+export const MAXIMO_IMAGENES = 5;
+
+const galeria = z.preprocess(
+  (valor) => (Array.isArray(valor) ? valor.filter((url) => String(url ?? '').trim() !== '') : valor),
+  z
+    .array(
+      z.string().trim().max(500, 'La URL es demasiado larga').url('Debe ser una URL valida')
+    )
+    .max(MAXIMO_IMAGENES, `No se pueden guardar mas de ${MAXIMO_IMAGENES} imagenes`)
+    .optional()
+);
+
 // El video se reproduce dentro de la web con el reproductor de YouTube,
 // asi que solo se aceptan links de YouTube
 const urlYoutubeOpcional = z.preprocess(
@@ -96,6 +110,8 @@ export const productoSchema = z
     status: estado,
     // Si viene, se guarda como imagen principal del producto
     imageUrl: urlOpcional,
+    // La primera de la lista es la principal; el resto son vistas adicionales
+    imageUrls: galeria,
   })
   .refine(descuentoCoherente, MENSAJE_DESCUENTO);
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cursoSchema, listadoQuerySchema, productoSchema } from './catalog.schema';
+import { cursoSchema, listadoQuerySchema, MAXIMO_IMAGENES, productoSchema } from './catalog.schema';
 
 const productoBase = { name: 'Caja de carton', price: '25.90', stock: '10' };
 const cursoBase = { name: 'Logistica basica', price: '120' };
@@ -183,5 +183,35 @@ describe('listadoQuerySchema', () => {
   it('rechaza paginas negativas o decimales', () => {
     expect(listadoQuerySchema.parse({ pagina: '-2' }).pagina).toBe(1);
     expect(listadoQuerySchema.parse({ pagina: '1.5' }).pagina).toBe(1);
+  });
+});
+
+describe('galeria de imagenes en productoSchema', () => {
+  const foto = (n: number) => `https://cdn.hycon.lat/foto-${n}.webp`;
+  const galeria = (cuantas: number) => Array.from({ length: cuantas }, (_, i) => foto(i));
+
+  it('acepta varias imagenes y respeta su orden', () => {
+    const resultado = productoSchema.parse({ ...productoBase, imageUrls: galeria(3) });
+    expect(resultado.imageUrls).toEqual([foto(0), foto(1), foto(2)]);
+  });
+
+  it(`no admite mas de ${MAXIMO_IMAGENES} imagenes`, () => {
+    expect(productoSchema.safeParse({ ...productoBase, imageUrls: galeria(MAXIMO_IMAGENES) }).success).toBe(true);
+    expect(productoSchema.safeParse({ ...productoBase, imageUrls: galeria(MAXIMO_IMAGENES + 1) }).success).toBe(false);
+  });
+
+  // El formulario puede enviar huecos si el usuario quito una foto del medio
+  it('descarta las posiciones vacias antes de validar', () => {
+    const resultado = productoSchema.parse({ ...productoBase, imageUrls: [foto(0), '', '  ', foto(1)] });
+    expect(resultado.imageUrls).toEqual([foto(0), foto(1)]);
+  });
+
+  it('rechaza una direccion que no es una URL', () => {
+    expect(productoSchema.safeParse({ ...productoBase, imageUrls: ['no-es-una-url'] }).success).toBe(false);
+  });
+
+  it('deja la galeria sin definir cuando no se envia ninguna', () => {
+    expect(productoSchema.parse(productoBase).imageUrls).toBeUndefined();
+    expect(productoSchema.parse({ ...productoBase, imageUrls: [] }).imageUrls).toEqual([]);
   });
 });

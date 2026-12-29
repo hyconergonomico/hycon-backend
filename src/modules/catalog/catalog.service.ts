@@ -97,12 +97,16 @@ const codigoPrisma = (error: unknown): string | undefined =>
     ? String((error as { code: unknown }).code)
     : undefined;
 
-// En la base se guarda la imagen principal con orden 0; el resto no se gestiona desde el panel
-const imagenPrincipal = (imageUrl?: string) =>
-  imageUrl ? { create: [{ imageUrl, isThumbnail: true, sortOrder: 0 }] } : undefined;
+// La galeria se guarda en el orden en que llega: la primera es la principal.
+// Se admite imageUrl suelta para no romper a quien todavia envie una sola.
+export const galeriaProducto = (imageUrls?: string[], imageUrl?: string) => {
+  const urls = [...new Set((imageUrls?.length ? imageUrls : [imageUrl]).filter((url): url is string => Boolean(url)))];
+  if (urls.length === 0) return undefined;
+  return { create: urls.map((url, orden) => ({ imageUrl: url, isThumbnail: orden === 0, sortOrder: orden })) };
+};
 
 // Al editar, los valores opcionales ausentes deben vaciar la columna, no conservar el anterior
-const columnasProducto = (datos: Omit<ProductoInput, 'imageUrl'>) => ({
+const columnasProducto = (datos: Omit<ProductoInput, 'imageUrl' | 'imageUrls'>) => ({
   name: datos.name,
   description: datos.description ?? null,
   brand: datos.brand ?? null,
@@ -173,13 +177,13 @@ export const dependenciasReales: DependenciasCatalogo = {
       select: seleccionProducto,
     }) as unknown as Promise<ProductoBase | null>,
 
-  crearProducto: ({ imageUrl, ownerId, ...datos }) =>
+  crearProducto: ({ imageUrl, imageUrls, ownerId, ...datos }) =>
     prisma.product.create({
-      data: { ...columnasProducto(datos), ownerId, images: imagenPrincipal(imageUrl) },
+      data: { ...columnasProducto(datos), ownerId, images: galeriaProducto(imageUrls, imageUrl) },
       select: seleccionProducto,
     }) as unknown as Promise<ProductoBase>,
 
-  async actualizarProducto(uuid, { imageUrl, ...datos }) {
+  async actualizarProducto(uuid, { imageUrl, imageUrls, ...datos }) {
     const previo = await prisma.product.findUnique({
       where: { uuid },
       select: { images: { select: { imageUrl: true } } },
@@ -190,9 +194,9 @@ export const dependenciasReales: DependenciasCatalogo = {
       where: { uuid },
       data: {
         ...columnasProducto(datos),
-        // Se reemplaza la imagen principal completa: borrar y volver a crear es mas simple
+        // Se reemplaza la galeria completa: borrar y volver a crear es mas simple
         // que comparar, y la tabla solo guarda la URL
-        images: { deleteMany: {}, ...imagenPrincipal(imageUrl) },
+        images: { deleteMany: {}, ...galeriaProducto(imageUrls, imageUrl) },
       },
       select: seleccionProducto,
     });
@@ -347,7 +351,9 @@ export const crearServicioCatalogo = (deps: DependenciasCatalogo) => {
       if (resultado.tipo === 'no-encontrado') {
         throw new AppError('Producto no encontrado', 404);
       }
-      await limpiarImagenes(resultado.imagenesAnteriores, [datos.imageUrl]);
+      // Vigentes son todas las de la galeria: mirar solo imageUrl borraria del
+      // disco las fotos adicionales que el producto sigue usando
+      await limpiarImagenes(resultado.imagenesAnteriores, [...(datos.imageUrls ?? []), datos.imageUrl]);
       return aProductoPublico(resultado.registro);
     },
 

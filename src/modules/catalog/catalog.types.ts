@@ -59,11 +59,9 @@ export interface ProductoPublico {
   shippingAgencies: AgenciaEnvio[];
   status: string;
   imageUrl: string | null;
-  createdAt: string;
-}
-
-export interface ProductoDetallePublico extends ProductoPublico {
+  // Todas las fotos del producto, la principal primero
   imageUrls: string[];
+  createdAt: string;
 }
 
 export interface CursoPublico {

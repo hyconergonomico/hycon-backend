@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { crearServicioCatalogo, type DependenciasCatalogo } from './catalog.service';
+import { crearServicioCatalogo, galeriaProducto, type DependenciasCatalogo } from './catalog.service';
 import type { CursoBase, ProductoBase } from './catalog.types';
 import type { CursoInput, ProductoInput } from './catalog.schema';
 
@@ -421,3 +421,79 @@ describe('opciones de los filtros del catalogo', () => {
   });
 });
 
+
+describe('galeria de imagenes del producto', () => {
+  const UNA = 'https://cdn.hycon.lat/frente.webp';
+  const OTRA = 'https://cdn.hycon.lat/perfil.webp';
+  const TERCERA = 'https://cdn.hycon.lat/detalle.webp';
+
+  it('guarda cada imagen en el orden en que llega', () => {
+    expect(galeriaProducto([UNA, OTRA, TERCERA])).toEqual({
+      create: [
+        { imageUrl: UNA, isThumbnail: true, sortOrder: 0 },
+        { imageUrl: OTRA, isThumbnail: false, sortOrder: 1 },
+        { imageUrl: TERCERA, isThumbnail: false, sortOrder: 2 },
+      ],
+    });
+  });
+
+  // La ficha publica usa la marcada como principal para la tarjeta del listado
+  it('marca como principal solo la primera', () => {
+    const { create } = galeriaProducto([UNA, OTRA])!;
+    expect(create.filter((imagen) => imagen.isThumbnail)).toHaveLength(1);
+    expect(create[0].imageUrl).toBe(UNA);
+  });
+
+  it('no repite una imagen que llega dos veces', () => {
+    expect(galeriaProducto([UNA, OTRA, UNA])!.create).toHaveLength(2);
+  });
+
+  // Compatibilidad: un cliente viejo todavia manda una sola imageUrl
+  it('acepta una imagen suelta cuando no hay galeria', () => {
+    expect(galeriaProducto(undefined, UNA)).toEqual({
+      create: [{ imageUrl: UNA, isThumbnail: true, sortOrder: 0 }],
+    });
+  });
+
+  it('no crea nada cuando el producto se guarda sin imagenes', () => {
+    expect(galeriaProducto([], undefined)).toBeUndefined();
+    expect(galeriaProducto(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe('limpieza de imagenes al editar un producto', () => {
+  const VIEJA = 'http://localhost:4000/uploads/imagenes/vieja.png';
+  const SIGUE = 'http://localhost:4000/uploads/imagenes/sigue.png';
+  const NUEVA = 'http://localhost:4000/uploads/imagenes/nueva.png';
+
+  const servicioCon = (imagenesAnteriores: string[]) =>
+    crearDeps({
+      actualizarProducto: vi.fn().mockResolvedValue({
+        tipo: 'actualizado',
+        registro: productoEnBase,
+        imagenesAnteriores,
+      }),
+    });
+
+  // El fallo estaba aqui: con galeria se borraban del disco las que seguian en uso
+  it('conserva las imagenes que la galeria nueva sigue usando', async () => {
+    const deps = servicioCon([VIEJA, SIGUE]);
+    await crearServicioCatalogo(deps).actualizarProducto(UUID_PRODUCTO, {
+      ...datosProducto,
+      imageUrls: [SIGUE, NUEVA],
+    });
+
+    expect(deps.eliminarImagen).toHaveBeenCalledWith(VIEJA);
+    expect(deps.eliminarImagen).not.toHaveBeenCalledWith(SIGUE);
+  });
+
+  it('borra todas las anteriores si la galeria se vacia', async () => {
+    const deps = servicioCon([VIEJA, SIGUE]);
+    await crearServicioCatalogo(deps).actualizarProducto(UUID_PRODUCTO, {
+      ...datosProducto,
+      imageUrls: [],
+    });
+
+    expect(deps.eliminarImagen).toHaveBeenCalledTimes(2);
+  });
+});
