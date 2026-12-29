@@ -42,6 +42,21 @@ export const textoParaElCliente = (pedido: PedidoPublico, nombre: string) =>
     .filter((linea) => linea !== '')
     .join('\n');
 
+/** Constancia del cobro, que es lo que el primer correo no podia confirmar. */
+export const textoDelPagoConfirmado = (pedido: PedidoPublico, nombre: string) =>
+  [
+    `Hola ${nombre},`,
+    '',
+    `Recibimos tu pago de ${precio(pedido.total)} por el pedido ${pedido.codigo}.`,
+    '',
+    'Esto es lo que compraste:',
+    detalle(pedido),
+    '',
+    `Comprobante: ${comprobante(pedido)}`,
+    '',
+    'Te escribimos por WhatsApp para coordinar la entrega.',
+  ].join('\n');
+
 /** Lo que recibe el equipo para preparar el pedido. */
 export const textoParaElEquipo = (pedido: PedidoPublico, nombre: string, correoCliente: string) =>
   [
@@ -58,6 +73,8 @@ export const textoParaElEquipo = (pedido: PedidoPublico, nombre: string, correoC
 
 export interface AvisoPedido {
   nuevo(pedido: PedidoPublico, cliente: { nombre: string; correo: string }): Promise<void>;
+  /** Se manda cuando el cobro entra: el primer correo decia "pendiente de pago" */
+  pagado(pedido: PedidoPublico, cliente: { nombre: string; correo: string }): Promise<void>;
 }
 
 /** Nunca lanza: un correo caido no puede tumbar un pedido ya guardado. */
@@ -84,6 +101,26 @@ export const crearAvisoPedidos = (
       correo.enviar({
         para: destinoEquipo,
         asunto: `Pedido nuevo ${pedido.codigo} - ${cliente.nombre}`,
+        texto: textoParaElEquipo(pedido, cliente.nombre, cliente.correo),
+        responderA: cliente.correo,
+      }),
+    ]);
+  },
+
+  async pagado(pedido, cliente) {
+    if (!correo.configurado || !destinoEquipo) return;
+
+    await Promise.all([
+      correo.enviar({
+        para: cliente.correo,
+        asunto: `Pago confirmado - pedido ${pedido.codigo}`,
+        texto: textoDelPagoConfirmado(pedido, cliente.nombre),
+        html: correoDelPedido({ pedido, nombre: cliente.nombre, correo: cliente.correo, sitio, telefono }),
+        responderA: destinoEquipo,
+      }),
+      correo.enviar({
+        para: destinoEquipo,
+        asunto: `Pedido ${pedido.codigo} PAGADO - ${cliente.nombre}`,
         texto: textoParaElEquipo(pedido, cliente.nombre, cliente.correo),
         responderA: cliente.correo,
       }),
